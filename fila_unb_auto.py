@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Inscrição automática na Fila Virtual de imóveis da UnB (SPI).
+
+Fica rodando por LOOP_MIN minutos: lê a página da fila, acha o formulário
+Microsoft Forms de cada imóvel e, assim que o formulário abre (StartTime),
+envia os dados da interessada. Avisa por push (ntfy.sh) cada envio/falha.
+
+Variáveis (GitHub Secrets/Variables):
+  NOME, SOBRENOME, CPF, EMAIL, DDD, TELEFONE   dados da interessada (secrets)
+  NTFY_TOPICO                                  tópico do ntfy (secret)
+  MODO        "simular" (padrão) só mostra o que faria; "enviar" envia de verdade
+  ALVOS       regex dos imóveis aceitos (padrão: Asa Norte, Noroeste, Sudoeste)
+  EXCLUIR     slugs separados por vírgula que nunca devem receber inscrição
+  LOOP_MIN    minutos rodando (padrão 340, cabe no limite de 6h do Actions)
+"""
+import http.cookiejar, json, os, re, sys, time, urllib.request, uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+FILA = "https://imoveisunb.unb.br/fila-virtual/"
+ESTADO = Path(__file__).with_name("enviados.json")
+ENV = os.environ.get
+MODO = ENV("MODO", "simular")
+ALVOS = re.compile(ENV("ALVOS") or r"^(sqn|sqnw|sqsw|ccsw)-")
+EXCLUIR = {s.strip() for s in (ENV("EXCLUIR") or "").split(",") if s.strip()}
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36"
+
+RE_IMOVEL = re.compile(r'href="(https://imoveisunb\.unb\.br/((?:sq|sh|cl|cr|cc|qr|lake)[a-z0-9-]*)/)"', re.I)
+RE_FORM = re.compile(r'href="(https://forms\.(?:cloud\.microsoft|office\.com)/[^"]+)"', re.I)
+# título da pergunta (maiúsculas) -> campo; o 1º que bater vence
+CAMPOS = [("PRIMEIRO NOME", "NOME"), ("SOBRENOME", "SOBRENOME"), ("CPF", "CPF"),
+          ("MAIL", "EMAIL"), ("DDD", "DDD"), ("TELEFONE", "TELEFONE")]
+
+
+def abrir(url, data=None, headers=None, jar=None):
+    op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar or http.cookiejar.CookieJar()))
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": UA, **(headers or {})})
+    with op.open(req, timeout=30) as r:
+        return r.status, r.read().decode("utf-8", "replace")
+
+
+def avisar(titulo, texto, link=None):
+    print(f"[aviso] {titulo} — {texto}")
+    if ENV("NTFY_TOPICO"):
+        h = {"Title": titulo.encode(), "Priority": "urgent", "Tags": "house"}
+        if link:
+            h["Click"] = link
+        try:
+            urllib.request.urlopen(urllib.request.Request(f"https://ntfy.sh/{ENV('NTFY_TOPICO')}", texto.encode(), h), timeout=20)
+        except Exception as e:
+            print("ntfy falhou:", e)
+
+
+def respostas(perguntas):
+    """Monta a lista de respostas casando título da pergunta com os dados."""
+    out = []
+    for q in perguntas:
+        t = q["title"].upper()
+        campo = next((c for chave, c in CAMPOS if chave in t), None)
+        if not campo:
+            raise ValueError(f"pergunta desconhecida: {q['title']!r}")
+        v = ENV(campo, "").strip()
+        if campo in ("CPF", "DDD", "TELEFONE"):
+            v = re.sub(r"\D", "", v)
+        if not v:
+            raise ValueError(f"dado vazio: {campo}")
+        out.append({"questionId": q["id"], "answer1": v})
+    return out
+
+
+def ler_form(url_form):
+    """Abre o formulário e devolve (jar, token, url da API, json do form)."""
+    jar = http.cookiejar.CookieJar()
+    _, html = abrir(url_form, jar=jar)
+    pf = json.loads('"%s"' % re.search(r'"prefetchFormUrl":"([^"]+)"', html).group(1))
+    token = re.search(r'"antiForgeryToken":"([^"]+)"', html).group(1)
+    _, js = abrir(pf, jar=jar)
+    return jar, token, pf, json.loads(js)
+
+
+def enviar(slug, url_form):
+    jar, token, pf, form = ler_form(url_form)
+    cfg = json.loads(form.get("settings") or "{}")
+    if form.get("status") != "Active" or cfg.get("FormClosed"):
+        return "fechado"
+    inicio = cfg.get("StartTime")
+    if inicio:
+        falta = (datetime.fromisoformat(inicio.replace("Z", "+00:00")) - datetime.now(timezone.utc)).total_seconds()
+        if falta > 0:
+            return falta  # ainda não abriu: segundos que faltam
+    ans = respostas(form["questions"])
+    if MODO != "enviar":
+        mascarado = [a["answer1"][:2] + "***" for a in ans]
+        avisar(f"[SIMULAÇÃO] {slug}", f"enviaria {mascarado} (inscritos: {form.get('rowCount')})", url_form)
+        return "simulado"
+    # ponytail: endpoint de envio do MS Forms não é documentado; se mudar, cai no aviso de falha e ela usa o ⚡.
+    url = re.sub(r"/light/runtimeForms\('([^']+)'\).*", r"/forms('\1')/responses", pf)
+    agora = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    corpo = json.dumps({"startDate": agora, "submitDate": agora, "answers": json.dumps(ans)}).encode()
+    st, txt = abrir(url, corpo, jar=jar, headers={
+        "Content-Type": "application/json", "__RequestVerificationToken": token,
+        "x-ms-form-request-ring": "business", "x-ms-form-request-source": "ms-formweb",
+        "X-UserSessionId": str(uuid.uuid4()), "x-correlationid": str(uuid.uuid4())})
+    if st not in (200, 201):
+        raise RuntimeError(f"HTTP {st}: {txt[:200]}")
+    avisar(f"✅ Inscrita: {slug}", f"Enviado {agora} UTC. Antes dela havia {form.get('rowCount')} inscritos.", url_form)
+    return "enviado"
+
+
+def imoveis():
+    _, html = abrir(FILA)
+    return {slug: url for url, slug in RE_IMOVEL.findall(html)}
+
+
+def main():
+    feitos = set(json.loads(ESTADO.read_text())) if ESTADO.exists() else set()
+    fim = time.time() + 60 * int(ENV("LOOP_MIN", "340"))
+    forms = {}  # slug -> url do formulário
+    while time.time() < fim:
+        espera = 60
+        try:
+            for slug, url in imoveis().items():
+                if slug in feitos or slug in EXCLUIR or not ALVOS.search(slug):
+                    continue
+                if slug not in forms:
+                    m = RE_FORM.search(abrir(url)[1])
+                    if not m:
+                        continue
+                    forms[slug] = m.group(1).replace("&amp;", "&")
+                    avisar(f"Imóvel na mira: {slug}", "Vou inscrever assim que o formulário abrir.", forms[slug])
+                try:
+                    r = enviar(slug, forms[slug])
+                except Exception as e:
+                    avisar(f"❌ Falhou: {slug}", f"{e}. Preencha à mão AGORA (toque aqui).", forms[slug])
+                    r = "falhou"
+                if isinstance(r, float):
+                    espera = min(espera, max(r, 0.5))  # acorda no segundo em que abre
+                else:
+                    feitos.add(slug)
+                    if MODO == "enviar":  # simulação não grava, para o envio real acontecer depois
+                        ESTADO.write_text(json.dumps(sorted(feitos)))
+        except Exception as e:
+            print("erro na volta:", e)
+        time.sleep(espera)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--teste"]:
+        os.environ.update(NOME="Ana", SOBRENOME="Silva", CPF="123.456.789-00", EMAIL="a@b.c", DDD="(61)", TELEFONE="9 9999-0000")
+        qs = [{"id": i, "title": t} for i, t in enumerate(["PRIMEIRO NOME:", "CPF/PASSAPORTE: ", "E-MAIL: ", "ÚLTIMO SOBRENOME:", "TELEFONE VÁLIDO:", "DDD:"])]
+        assert [a["answer1"] for a in respostas(qs)] == ["Ana", "12345678900", "a@b.c", "Silva", "999990000", "61"]
+        pf = "https://forms.cloud.microsoft/formapi/api/T/users/U/light/runtimeForms('ABC')?$expand=questions($expand=choices)"
+        assert re.sub(r"/light/runtimeForms\('([^']+)'\).*", r"/forms('\1')/responses", pf).endswith("/users/U/forms('ABC')/responses")
+        assert ALVOS.search("sqn-214-bl-f-ap-203") and not ALVOS.search("lake-side-bl-f-ap-205")
+        print("ok")
+    else:
+        main()

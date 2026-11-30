@@ -1,0 +1,33 @@
+name: fila-unb
+on:
+  schedule:
+    - cron: "7 */5 * * *"   # a cada 5h; cada execução fica ~5h40 de pé, então sempre há uma rodando
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: fila-unb
+  cancel-in-progress: false
+jobs:
+  vigiar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - name: Vigiar e inscrever
+        env:
+          NOME: ${{ secrets.NOME }}
+          SOBRENOME: ${{ secrets.SOBRENOME }}
+          CPF: ${{ secrets.CPF }}
+          EMAIL: ${{ secrets.EMAIL }}
+          DDD: ${{ secrets.DDD }}
+          TELEFONE: ${{ secrets.TELEFONE }}
+          NTFY_TOPICO: ${{ secrets.NTFY_TOPICO }}
+          MODO: ${{ vars.MODO }}
+          ALVOS: ${{ vars.ALVOS }}
+          EXCLUIR: ${{ vars.EXCLUIR }}
+        run: timeout 340m python3 fila_unb_auto.py || true
+      - name: Guardar lista de imóveis já tratados
+        run: |
+          git config user.name fila-bot && git config user.email fila-bot@users.noreply.github.com
+          git add enviados.json 2>/dev/null && git commit -m "enviados" && git pull --rebase && git push || true
