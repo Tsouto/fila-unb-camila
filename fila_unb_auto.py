@@ -49,7 +49,8 @@ def ler_bloco(txt):
         linha = linha.strip(" \t-•*")
         if not linha:
             continue
-        k, sep, v = linha.partition(":")
+        partes = re.split(r"\s*(?:→|->|=>|:|=|\t)\s*", linha, maxsplit=1)
+        k, sep, v = (partes[0], True, partes[1]) if len(partes) == 2 else (linha, False, "")
         k, v = k.lower(), v.strip()
         if not sep or not v:
             livres.append(linha)
@@ -252,6 +253,8 @@ if __name__ == "__main__":
         for tel in ("+55 61 99888-7777", "(61) 9 9888-7777", "61.99888.7777", "5561998887777"):
             d = ler_bloco(f"Ana Maria Souza\n529.982.247-25\nana@x.com\n{tel}")
             assert (d.get("DDD"), d.get("TELEFONE")) == ("61", "998887777"), (tel, d)
+        e = ler_bloco("Nome → Ana\nSobrenome → Souza\nCPF → 52998224725\nEmail → ana@x.com\nDDD → 61\nTelefone → 998887777")
+        assert e == {**exp, "CPF": "52998224725"}, e
         d = ler_bloco("Nome: Ana Souza\nCPF: 52998224725\nEmail: ana@x.com\nCelular: +55 (61) 99888-7777")
         assert (d["DDD"], d["TELEFONE"]) == ("61", "998887777"), d
         print("ok")
