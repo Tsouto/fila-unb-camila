@@ -94,6 +94,7 @@ const INFO = {
 };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const nome = s => s.replace(/-2$/, "").replace(/^(\w+)-(\d+)-bl-(\w+)-ap-(\d+)$/, (m,q,n,b,a) => `${q.toUpperCase()} ${n} · Bloco ${b.toUpperCase()} · Ap ${a}`);
+const regiao = s => /^sqnw|^cl?nw|^crnw/.test(s) ? "Noroeste" : /^sqsw|^ccsw|^qrsw/.test(s) ? "Sudoeste" : /^sqn|^shcgn/.test(s) ? "Asa Norte" : "Brasília";
 const simples = s => String(s).replace(/HTTP Error 403: Forbidden\.?/, "O formulário ainda está fechado ou bloqueado pela UnB.").replace(/HTTP Error \d+[^.]*\.?/, "O site da UnB não respondeu.").replace(/\(toque aqui\)/, "(botão abaixo)");
 const hora = t => new Date(t*1000).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
 document.getElementById("tp").textContent = TOPICO;
@@ -125,7 +126,7 @@ async function atualizar(){
   msgs.forEach(m => { const t = m.title||""; if (t.startsWith("✅ Inscrita:")) ok.add(t.split(":")[1].trim()); });
   const pend = msgs.filter(m => (m.title||"").startsWith("⚠️") || (m.title||"").startsWith("❌")).filter(m => !ok.has((m.title.split(":")[1]||"").trim()));
 
-  document.getElementById("ins").innerHTML = ok.size ? [...ok].sort().map(s => `<div class="im"><h3>${esc(nome(s))}</h3><p>${esc(INFO[s]||"Asa Norte")}</p><span class="tag">Inscrita ✓</span></div>`).join("") : '<p class="small">Nenhuma inscrição ainda.</p>';
+  document.getElementById("ins").innerHTML = ok.size ? [...ok].sort().map(s => `<div class="im"><h3>${esc(nome(s))}</h3><p>${esc(INFO[s]||regiao(s))}</p><span class="tag">Inscrita ✓</span></div>`).join("") : '<p class="small">Nenhuma inscrição ainda.</p>';
 
   document.getElementById("feed").innerHTML = msgs.length ? msgs.slice(0,30).map(m => `<li><time>${esc(hora(m.time))}</time><div><b>${esc((m.title||"").replace(/sqn-[\w-]+/, s => nome(s)))}</b><p>${esc(simples(m.message||""))}</p>${m.click && /Ainda não deu|Falhou/.test(m.title||"") ? `<a class="btn" href="${esc(m.click)}">Abrir formulário</a>` : ""}</div></li>`).join("") : '<li><time></time><div>Sem avisos nas últimas 24 horas. Tudo calmo.</div></li>';
 
