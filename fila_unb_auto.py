@@ -32,6 +32,84 @@ CAMPOS = [("PRIMEIRO NOME", "NOME"), ("SOBRENOME", "SOBRENOME"), ("CPF", "CPF"),
           ("MAIL", "EMAIL"), ("DDD", "DDD"), ("TELEFONE", "TELEFONE")]
 
 
+def cpf_ok(c):
+    d = [int(x) for x in c]
+    if len(d) != 11 or len(set(d)) == 1:
+        return False
+    for n in (9, 10):
+        if (sum(a * b for a, b in zip(d[:n], range(n + 1, 1, -1))) * 10 % 11) % 10 != d[n]:
+            return False
+    return True
+
+
+def ler_bloco(txt):
+    """Extrai os 6 campos de um texto livre (secret CAMILA): 'Nome: ...' por linha ou dados soltos."""
+    out, livres = {}, []
+    for linha in txt.splitlines():
+        linha = linha.strip(" \t-•*")
+        if not linha:
+            continue
+        k, sep, v = linha.partition(":")
+        k, v = k.lower(), v.strip()
+        if not sep or not v:
+            livres.append(linha)
+        elif "sobrenome" in k:
+            out["SOBRENOME"] = v
+        elif "nome" in k:
+            out["NOME"] = v
+        elif "cpf" in k:
+            out["CPF"] = v
+        elif "mail" in k:
+            out["EMAIL"] = v
+        elif "ddd" in k:
+            out["DDD"] = v
+        elif re.search(r"tel|cel|fone|whats|contato", k):
+            out["TELEFONE"] = v
+        else:
+            livres.append(v)
+    resto = "\n".join(livres)
+    if "EMAIL" not in out and (m := re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", resto)):
+        out["EMAIL"] = m.group(0)
+    if "CPF" not in out and (m := re.search(r"\d{3}\.?\d{3}\.?\d{3}-?\d{2}", resto)):
+        out["CPF"] = m.group(0)
+    if "TELEFONE" not in out and (m := re.search(r"\(?\d{2}\)?[\s-]*9?\s?\d{4}[\s-]?\d{4}", resto.replace(out.get("CPF", "#"), ""))):
+        out["TELEFONE"] = m.group(0)
+    if "NOME" not in out:
+        nomes = [l for l in livres if re.fullmatch(r"[^\d@:]+", l)]
+        if nomes:
+            out["NOME"] = nomes[0]
+    # nome completo numa linha só -> primeiro e último
+    if "SOBRENOME" not in out and len(out.get("NOME", "").split()) > 1:
+        partes = out["NOME"].split()
+        out["NOME"], out["SOBRENOME"] = partes[0], partes[-1]
+    # telefone com DDD junto (10-11 dígitos) -> separa
+    tel = re.sub(r"\D", "", out.get("TELEFONE", ""))
+    if len(tel) in (10, 11) and not out.get("DDD"):
+        out["DDD"], out["TELEFONE"] = tel[:2], tel[2:]
+    elif len(tel) in (10, 11) and tel[:2] == re.sub(r"\D", "", out["DDD"]):
+        out["TELEFONE"] = tel[2:]
+    return out
+
+
+def checar_dados():
+    """Junta secrets separados e o bloco CAMILA; devolve lista de problemas (sem expor valores)."""
+    if ENV("CAMILA"):
+        for k, v in ler_bloco(ENV("CAMILA")).items():
+            if not ENV(k, "").strip():  # o workflow passa "" para secrets inexistentes
+                os.environ[k] = v
+    prob = [k for k in ("NOME", "SOBRENOME", "CPF", "EMAIL", "DDD", "TELEFONE") if not ENV(k, "").strip()]
+    cpf = re.sub(r"\D", "", ENV("CPF", ""))
+    if cpf and not cpf_ok(cpf):
+        prob.append("CPF inválido (dígito verificador)")
+    if ENV("EMAIL") and "@" not in ENV("EMAIL"):
+        prob.append("EMAIL sem @")
+    if ENV("DDD") and len(re.sub(r"\D", "", ENV("DDD"))) != 2:
+        prob.append("DDD não tem 2 dígitos")
+    if ENV("TELEFONE") and len(re.sub(r"\D", "", ENV("TELEFONE"))) not in (8, 9):
+        prob.append("TELEFONE sem DDD deve ter 8 ou 9 dígitos")
+    return prob
+
+
 def abrir(url, data=None, headers=None, jar=None):
     op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar or http.cookiejar.CookieJar()))
     req = urllib.request.Request(url, data=data, headers={"User-Agent": UA, **(headers or {})})
@@ -113,6 +191,11 @@ def imoveis():
 
 
 def main():
+    prob = checar_dados()
+    if prob:
+        avisar("❌ Dados incompletos", "Corrija o secret CAMILA: " + "; ".join(prob))
+        sys.exit(1)
+    print("Dados ok:", {k: f"{len(ENV(k))} caracteres" for k in ("NOME", "SOBRENOME", "CPF", "EMAIL", "DDD", "TELEFONE")})
     feitos = set(json.loads(ESTADO.read_text())) if ESTADO.exists() else set()
     fim = time.time() + 60 * int(ENV("LOOP_MIN", "340"))
     forms = {}  # slug -> url do formulário
@@ -152,6 +235,14 @@ if __name__ == "__main__":
         pf = "https://forms.cloud.microsoft/formapi/api/T/users/U/light/runtimeForms('ABC')?$expand=questions($expand=choices)"
         assert re.sub(r"/light/runtimeForms\('([^']+)'\).*", r"/forms('\1')/responses", pf).endswith("/users/U/forms('ABC')/responses")
         assert ALVOS.search("sqn-214-bl-f-ap-203") and not ALVOS.search("lake-side-bl-f-ap-205")
+        assert cpf_ok("52998224725") and not cpf_ok("52998224724") and not cpf_ok("11111111111")
+        exp = {"NOME": "Ana", "SOBRENOME": "Souza", "CPF": "529.982.247-25", "EMAIL": "ana@x.com", "DDD": "61", "TELEFONE": "998887777"}
+        a = ler_bloco("Nome: Ana Maria Souza\nCPF: 529.982.247-25\nE-mail: ana@x.com\nTelefone: (61) 99888-7777")
+        assert a == exp, a
+        b = ler_bloco("Ana Maria Souza\n529.982.247-25\nana@x.com\n61 99888-7777")
+        assert b == exp, b
+        c = ler_bloco("Primeiro nome: Ana\nÚltimo sobrenome: Souza\nCPF: 529.982.247-25\nEmail: ana@x.com\nDDD: 61\nTelefone: 998887777")
+        assert c == exp, c
         print("ok")
     else:
         main()

@@ -16,6 +16,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Vigiar e inscrever
         env:
+          CAMILA: ${{ secrets.CAMILA }}
           NOME: ${{ secrets.NOME }}
           SOBRENOME: ${{ secrets.SOBRENOME }}
           CPF: ${{ secrets.CPF }}
