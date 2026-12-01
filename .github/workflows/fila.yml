@@ -27,7 +27,7 @@ jobs:
           MODO: ${{ vars.MODO }}
           ALVOS: ${{ vars.ALVOS }}
           EXCLUIR: ${{ vars.EXCLUIR }}
-        run: timeout 340m python3 fila_unb_auto.py || true
+        run: timeout 340m python3 -u fila_unb_auto.py || true
       - name: Guardar lista de imóveis já tratados
         run: |
           git config user.name fila-bot && git config user.email fila-bot@users.noreply.github.com
