@@ -12,6 +12,7 @@ Variáveis (GitHub Secrets/Variables):
   ALVOS       regex dos imóveis aceitos (padrão: Asa Norte, Noroeste, Sudoeste)
   EXCLUIR     slugs separados por vírgula que nunca devem receber inscrição
   LOOP_MIN    minutos rodando (padrão 340, cabe no limite de 6h do Actions)
+  POLL_S      segundos entre verificações (padrão 15)
 """
 import http.cookiejar, json, os, re, sys, time, urllib.request, uuid
 from datetime import datetime, timezone
@@ -205,9 +206,11 @@ def main():
     print("Dados ok:", {k: f"{len(ENV(k))} caracteres" for k in ("NOME", "SOBRENOME", "CPF", "EMAIL", "DDD", "TELEFONE")})
     feitos = set(json.loads(ESTADO.read_text())) if ESTADO.exists() else set()
     fim = time.time() + 60 * int(ENV("LOOP_MIN", "340"))
+    passo = int(ENV("POLL_S", "15"))
     forms = {}  # slug -> url do formulário
+    avisados = set()  # falhas já avisadas (não repetir push a cada volta)
     while time.time() < fim:
-        espera = 60
+        espera = passo
         try:
             for slug, url in imoveis().items():
                 if slug in feitos or slug in EXCLUIR or not ALVOS.search(slug):
@@ -221,10 +224,15 @@ def main():
                 try:
                     r = enviar(slug, forms[slug])
                 except Exception as e:
-                    avisar(f"❌ Falhou: {slug}", f"{e}. Preencha à mão AGORA (toque aqui).", forms[slug])
-                    r = "falhou"
+                    # não desiste: formulário ainda fechado (403) costuma abrir depois; tenta de novo na próxima volta
+                    if slug not in avisados:
+                        avisados.add(slug)
+                        avisar(f"⚠️ Ainda não deu: {slug}", f"{e}. Sigo tentando a cada {passo}s; se abrir, preencha à mão (toque aqui).", forms[slug])
+                    continue
                 if isinstance(r, float):
                     espera = min(espera, max(r, 0.5))  # acorda no segundo em que abre
+                elif r == "fechado":
+                    continue  # fechado agora pode reabrir; segue vigiando
                 else:
                     feitos.add(slug)
                     if MODO == "enviar":  # simulação não grava, para o envio real acontecer depois
