@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fila UnB — Camila</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calmo e formal, como um ofício bem diagramado, para quem é do Direito.
+   IDEA: um "processo" com andamento — situação atual, inscrições, movimentações, próximos atos.
+   PICTURE: o quadro de situação no topo (luz verde/âmbar) com o próximo passo em destaque.
+   COLOUR: papel branco, tinta azul-petróleo, um verde de "deferido" e um âmbar de "atenção".
+   TYPE / LAYOUT: Source Serif nos títulos, Inter no texto; uma coluna larga, seções com títulos que dizem a conclusão. */
+:root{color-scheme:light dark;--bg:light-dark(#fbfaf7,#11171c);--card:light-dark(#fff,#18212a);--ink:light-dark(#14232e,#e7eef3);--mut:light-dark(#5b6b77,#9fb0bc);--line:light-dark(#e3e0d8,#2a3742);--ok:light-dark(#1f7a4d,#5fd39a);--okbg:light-dark(#e8f5ee,#173226);--warn:light-dark(#9a5b00,#ffc266);--warnbg:light-dark(#fff4e0,#3a2a10);--acc:light-dark(#0b4f6c,#7cc6e8)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+main{max-width:860px;margin:0 auto;padding:clamp(20px,4vw,48px) max(5vw,16px) 64px}
+h1,h2{font-family:"Source Serif 4",Georgia,serif;font-weight:600;line-height:1.1;text-wrap:balance;margin:0}
+h1{font-size:clamp(30px,5vw,44px)}h2{font-size:24px;margin:40px 0 12px}
+.sub{color:var(--mut);margin:8px 0 24px}
+.status{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px;align-items:center;padding:20px 22px;border-radius:14px;background:var(--okbg);border:1px solid var(--line)}
+.status.warn{background:var(--warnbg)}
+.dot{width:18px;height:18px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 6px color-mix(in srgb,var(--ok) 20%,transparent)}
+.warn .dot{background:var(--warn);box-shadow:0 0 0 6px color-mix(in srgb,var(--warn) 20%,transparent)}
+.status b{font-size:19px;display:block}.status span{color:var(--mut)}
+.next{margin-top:14px;padding:16px 20px;border-left:4px solid var(--acc);background:var(--card);border-radius:0 10px 10px 0}
+.next strong{display:block;font-family:"Source Serif 4",Georgia,serif;font-size:20px;margin-bottom:4px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.im{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.im h3{margin:0 0 4px;font-size:17px}.im p{margin:0;color:var(--mut);font-size:14px}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:2px 10px;border-radius:99px;background:var(--okbg);color:var(--ok);margin-top:8px}
+ul.feed{list-style:none;padding:0;margin:0;border-top:1px solid var(--line)}
+.feed li{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.feed time{color:var(--mut);font-size:14px;white-space:nowrap}
+.feed p{margin:2px 0 0;color:var(--mut);font-size:14px}
+a{color:var(--acc)}a.btn{display:inline-block;margin-top:6px;padding:10px 16px;min-height:44px;border-radius:8px;background:var(--acc);color:var(--bg);text-decoration:none;font-weight:600}
+ol.passos{padding-left:1.3em}ol.passos li{margin:0 0 12px}
+details{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin:8px 0}
+summary{cursor:pointer;font-weight:600}
+.small{font-size:14px;color:var(--mut)}
+@media(max-width:600px){.feed li{grid-template-columns:1fr;gap:2px}}
+</style>
+</head>
+<body>
+<main>
+<h1>Fila Virtual da UnB — acompanhamento da Camila</h1>
+<p class="sub">Página atualizada sozinha a cada minuto. Você não precisa fazer login nem mexer em nada técnico.</p>
+
+<div class="status" id="st"><div class="dot"></div><div><b id="stT">Verificando…</b><span id="stS"></span></div></div>
+<div class="next"><strong id="nxT">O que fazer agora</strong><span id="nxS">Carregando…</span></div>
+
+<h2>Onde você já está inscrita</h2>
+<p class="small">A ordem na fila é a da hora de envio. Nestes, você entrou no fim da fila porque eles abriram antes do robô existir.</p>
+<div class="grid" id="ins"><p class="small">Carregando…</p></div>
+
+<h2>Movimentações recentes</h2>
+<p class="small">Avisos do robô nas últimas 24 horas, do mais novo para o mais antigo.</p>
+<ul class="feed" id="feed"><li><time></time><div>Carregando…</div></li></ul>
+<p class="small">Para receber estes avisos no celular, mesmo com ele bloqueado: instale o app <b>ntfy</b> e assine o tópico <b id="tp"></b>. Ou abra <a id="tpl" href="#">este link</a> no navegador e ative as notificações.</p>
+
+<h2>O passo a passo, do começo ao contrato</h2>
+<ol class="passos">
+<li><b>Abertura (o robô cuida).</b> A UnB publica imóveis às segundas, em regra às 15h, e o formulário fica aberto até cerca de 16h30. O robô envia sua inscrição no segundo em que abre.</li>
+<li><b>Convocação (atenção ao telefone e e-mail).</b> A SPI chama até 5 pessoas por dia útil, pela ordem de envio, por e-mail e/ou telefone. Atenda e responda: não responder conta como desistência.</li>
+<li><b>Visita.</b> Vá no dia e hora marcados, com documento com foto. Tire medidas e fotos nessa hora — depois da reserva não dá.</li>
+<li><b>Reserva.</b> Depois da visita, diga se quer reservar. Você só pode reservar <b>um</b> imóvel por vez e, com reserva ativa, não pode visitar outros.</li>
+<li><b>Documentos: 3 dias úteis.</b> Envie a documentação à SPI em até 3 dias úteis da reserva, ou ela é cancelada e chamam o próximo.</li>
+<li><b>Contrato e chaves.</b> O contrato sai no nome de quem se inscreveu (você). As chaves só são entregues depois da assinatura.</li>
+</ol>
+
+<h2>Dúvidas comuns</h2>
+<details><summary>Posso estar em várias filas ao mesmo tempo?</summary><p>Sim. A norma limita a <b>reserva</b> a um imóvel por vez, não a inscrição. Se for chamada em mais de um, escolha um para reservar.</p></details>
+<details><summary>Chegou "⚠️ Ainda não deu". E agora?</summary><p>O robô não conseguiu enviar e segue tentando a cada 15 segundos. Se for dia de abertura (segunda, 15h–16h30), toque no aviso e preencha à mão: nome, sobrenome, CPF, e-mail, DDD e telefone. Leva 30 segundos.</p></details>
+<details><summary>Não quero mais um dos imóveis.</summary><p>Avise o Thiago: ele tira o imóvel da lista do robô. Se a SPI te chamar para ele, basta recusar.</p></details>
+<details><summary>Meus dados estão seguros?</summary><p>Ficam guardados criptografados no GitHub e só o robô os lê para preencher o formulário. Esta página não mostra nenhum dado seu.</p></details>
+
+<p class="small" style="margin-top:32px">Regras oficiais: <a href="https://imoveisunb.unb.br/wp-content/uploads/2026/10/SEI_15087094_Instrucao_03.pdf">Instrução SPI nº 003/2026</a> · <a href="https://imoveisunb.unb.br/fila-virtual/">Fila Virtual</a> · <a href="https://imoveisunb.unb.br/ultimas-noticias/">Notícias da SPI</a> · <a href="https://imoveisunb.unb.br/resultado-fila-virtual/">Listas de convocados</a></p>
+</main>
+<script>
+{
+const TOPICO = "fila-unb-camila-b42e91cb";
+const REPO = "Tsouto/fila-unb-camila";
+// dados públicos das páginas da SPI (30/11/2026); imóvel novo aparece com o nome do endereço
+const INFO = {
+ "sqn-214-bl-f-ap-203": "80 m² · 2 quartos · R$ 3.843 + condomínio",
+ "sqn-214-bl-e-ap-116": "95 m² · 2 quartos · R$ 4.267 + ~R$ 1.052 cond.",
+ "sqn-214-bl-c-ap-515": "102 m² · 2 quartos · R$ 4.593 + condomínio",
+ "sqn-214-bl-b-ap-516-2": "95 m² · 2 quartos · R$ 4.378 + ~R$ 1.240 cond.",
+ "sqn-109-bl-j-ap-203": "77 m² · 2 quartos · R$ 3.248 + condomínio",
+ "sqn-109-bl-i-ap-606": "79 m² · 2 quartos · R$ 3.335 + condomínio",
+ "sqn-214-bl-e-ap-614": "78 m² · 2 quartos · R$ 3.503 + condomínio"
+};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const nome = s => s.replace(/-2$/, "").replace(/^(\w+)-(\d+)-bl-(\w+)-ap-(\d+)$/, (m,q,n,b,a) => `${q.toUpperCase()} ${n} · Bloco ${b.toUpperCase()} · Ap ${a}`);
+const hora = t => new Date(t*1000).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
+document.getElementById("tp").textContent = TOPICO;
+document.getElementById("tpl").href = "https://ntfy.sh/" + TOPICO;
+
+async function avisos(){
+  const r = await fetch(`https://ntfy.sh/${TOPICO}/json?poll=1&since=24h`);
+  return (await r.text()).trim().split("\n").filter(Boolean).map(l => JSON.parse(l)).filter(m => m.event === "message").reverse();
+}
+async function enviados(){
+  try { return await (await fetch(`https://raw.githubusercontent.com/${REPO}/main/enviados.json?t=${Date.now()}`)).json(); } catch { return []; }
+}
+async function rodando(){
+  try {
+    const j = await (await fetch(`https://api.github.com/repos/${REPO}/actions/runs?per_page=3`)).json();
+    return (j.workflow_runs||[]).some(r => r.status === "in_progress" || r.status === "queued");
+  } catch { return null; }
+}
+function segundaAs15(){
+  const d = new Date(), dia = d.getDay(), h = d.getHours() + d.getMinutes()/60;
+  return dia === 1 && h >= 14.75 && h <= 16.5;
+}
+
+async function atualizar(){
+  let msgs = [], env = [], on = null;
+  try { [msgs, env, on] = await Promise.all([avisos(), enviados(), rodando()]); } catch(e) {}
+  // inscrições = lista do robô + confirmações de hoje (a lista do GitHub atualiza mais devagar)
+  const ok = new Set(env);
+  msgs.forEach(m => { const t = m.title||""; if (t.startsWith("✅ Inscrita:")) ok.add(t.split(":")[1].trim()); });
+  const pend = msgs.filter(m => (m.title||"").startsWith("⚠️") || (m.title||"").startsWith("❌")).filter(m => !ok.has((m.title.split(":")[1]||"").trim()));
+
+  document.getElementById("ins").innerHTML = ok.size ? [...ok].sort().map(s => `<div class="im"><h3>${esc(nome(s))}</h3><p>${esc(INFO[s]||"Asa Norte")}</p><span class="tag">Inscrita ✓</span></div>`).join("") : '<p class="small">Nenhuma inscrição ainda.</p>';
+
+  document.getElementById("feed").innerHTML = msgs.length ? msgs.slice(0,30).map(m => `<li><time>${esc(hora(m.time))}</time><div><b>${esc((m.title||"").replace(/sqn-[\w-]+/, s => nome(s)))}</b><p>${esc(m.message||"")}</p>${m.click && /Ainda não deu|Falhou/.test(m.title||"") ? `<a class="btn" href="${esc(m.click)}">Abrir formulário</a>` : ""}</div></li>`).join("") : '<li><time></time><div>Sem avisos nas últimas 24 horas. Tudo calmo.</div></li>';
+
+  const st = document.getElementById("st"), T = document.getElementById("stT"), S = document.getElementById("stS");
+  const nT = document.getElementById("nxT"), nS = document.getElementById("nxS");
+  st.classList.toggle("warn", on === false || (pend.length > 0 && segundaAs15()));
+  T.textContent = on === false ? "Robô parado neste momento" : "Robô vigiando a fila";
+  S.textContent = on === false ? "Ele volta sozinho a cada 5 horas. Se for segunda entre 14h45 e 16h30, avise o Thiago." : `Você está inscrita em ${ok.size} imóvel(is). Atualizado às ${new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})}.`;
+  if (pend.length && segundaAs15()) { nT.textContent = "Atenção: preencha à mão agora"; nS.innerHTML = "O robô não conseguiu enviar em um imóvel. Em <b>Movimentações recentes</b>, toque em <b>Abrir formulário</b> e preencha seus dados."; }
+  else if (segundaAs15()) { nT.textContent = "Hoje é dia de abertura"; nS.textContent = "Fique de olho nesta página até 16h30. Se aparecer um aviso amarelo, toque em Abrir formulário."; }
+  else { nT.textContent = "Nada a fazer agora"; nS.textContent = "O robô cuida das inscrições. Sua parte é atender a SPI quando ligarem ou mandarem e-mail (veja o passo a passo abaixo)."; }
+}
+atualizar(); setInterval(atualizar, 60000);
+}
+</script>
+</body>
+</html>
