@@ -72,7 +72,7 @@ def ler_bloco(txt):
         out["EMAIL"] = m.group(0)
     if "CPF" not in out and (m := re.search(r"\d{3}\.?\d{3}\.?\d{3}-?\d{2}", resto)):
         out["CPF"] = m.group(0)
-    if "TELEFONE" not in out and (m := re.search(r"\(?\d{2}\)?[\s-]*9?\s?\d{4}[\s-]?\d{4}", resto.replace(out.get("CPF", "#"), ""))):
+    if "TELEFONE" not in out and (m := re.search(r"(?:\+?55[\s.-]*)?\(?\d{2}\)?[\s.-]*9?[\s.-]?\d{4}[\s.-]?\d{4}", resto.replace(out.get("CPF", "#"), ""))):
         out["TELEFONE"] = m.group(0)
     if "NOME" not in out:
         nomes = [l for l in livres if re.fullmatch(r"[^\d@:]+", l)]
@@ -84,6 +84,9 @@ def ler_bloco(txt):
         out["NOME"], out["SOBRENOME"] = partes[0], partes[-1]
     # telefone com DDD junto (10-11 dígitos) -> separa
     tel = re.sub(r"\D", "", out.get("TELEFONE", ""))
+    if len(tel) in (12, 13) and tel.startswith("55"):  # +55
+        tel = tel[2:]
+        out["TELEFONE"] = tel
     if len(tel) in (10, 11) and not out.get("DDD"):
         out["DDD"], out["TELEFONE"] = tel[:2], tel[2:]
     elif len(tel) in (10, 11) and tel[:2] == re.sub(r"\D", "", out["DDD"]):
@@ -193,6 +196,9 @@ def imoveis():
 def main():
     prob = checar_dados()
     if prob:
+        # só o formato das linhas (dígito->9, letra->a), nunca os valores
+        forma = [re.sub(r"[^\W\d_]", "a", re.sub(r"\d", "9", l.strip())) for l in ENV("CAMILA", "").splitlines() if l.strip()]
+        print("Formato das linhas do secret CAMILA:", forma)
         avisar("❌ Dados incompletos", "Corrija o secret CAMILA: " + "; ".join(prob))
         sys.exit(1)
     print("Dados ok:", {k: f"{len(ENV(k))} caracteres" for k in ("NOME", "SOBRENOME", "CPF", "EMAIL", "DDD", "TELEFONE")})
@@ -243,6 +249,11 @@ if __name__ == "__main__":
         assert b == exp, b
         c = ler_bloco("Primeiro nome: Ana\nÚltimo sobrenome: Souza\nCPF: 529.982.247-25\nEmail: ana@x.com\nDDD: 61\nTelefone: 998887777")
         assert c == exp, c
+        for tel in ("+55 61 99888-7777", "(61) 9 9888-7777", "61.99888.7777", "5561998887777"):
+            d = ler_bloco(f"Ana Maria Souza\n529.982.247-25\nana@x.com\n{tel}")
+            assert (d.get("DDD"), d.get("TELEFONE")) == ("61", "998887777"), (tel, d)
+        d = ler_bloco("Nome: Ana Souza\nCPF: 52998224725\nEmail: ana@x.com\nCelular: +55 (61) 99888-7777")
+        assert (d["DDD"], d["TELEFONE"]) == ("61", "998887777"), d
         print("ok")
     else:
         main()
