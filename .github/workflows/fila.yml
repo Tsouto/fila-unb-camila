@@ -2,6 +2,10 @@ name: fila-unb
 on:
   schedule:
     - cron: "7 */5 * * *"   # a cada 5h; cada execução fica ~5h40 de pé, então sempre há uma rodando
+    # segunda (abertura às 15h de Brasília): garante robô de pé antes das 13h, mesmo se o GitHub atrasar/pular o agendamento acima
+    - cron: "0 14 * * 1"    # 11h BRT
+    - cron: "0 15 * * 1"    # 12h BRT
+    - cron: "40 15 * * 1"   # 12h40 BRT
   workflow_dispatch:
 permissions:
   contents: write
