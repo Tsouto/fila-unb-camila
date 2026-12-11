@@ -12,10 +12,11 @@ Variáveis (GitHub Secrets/Variables):
   ALVOS       regex dos imóveis aceitos (padrão: Asa Norte, Noroeste, Sudoeste)
   EXCLUIR     slugs separados por vírgula que nunca devem receber inscrição
   LOOP_MIN    minutos rodando (padrão 340, cabe no limite de 6h do Actions)
-  POLL_S      segundos entre verificações (padrão 15)
+  POLL_S      segundos entre verificações (padrão 15; 1s na janela de abertura: segunda, 13h–16h de Brasília)
 """
 import http.cookiejar, json, os, re, sys, time, urllib.request, uuid
-from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 FILA = "https://imoveisunb.unb.br/fila-virtual/"
@@ -190,8 +191,15 @@ def enviar(slug, url_form):
     return "enviado"
 
 
+def janela_abertura(agora=None):
+    """Segunda, 13h–16h de Brasília (UTC-3): a UnB publica em regra às 15h e a fila enche em segundos."""
+    t = (agora or datetime.now(timezone.utc)) - timedelta(hours=3)
+    return t.weekday() == 0 and 13 <= t.hour < 16
+
+
 def imoveis():
-    _, html = abrir(FILA)
+    # fura cache do site/CDN: página velha = imóvel novo visto atrasado
+    _, html = abrir(f"{FILA}?t={time.time():.0f}", headers={"Cache-Control": "no-cache", "Pragma": "no-cache"})
     return {slug: url for url, slug in RE_IMOVEL.findall(html)}
 
 
@@ -209,25 +217,33 @@ def main():
     passo = int(ENV("POLL_S", "15"))
     forms = {}  # slug -> url do formulário
     avisados = set()  # falhas já avisadas (não repetir push a cada volta)
-    while time.time() < fim:
-        espera = passo
+
+    def tratar(slug, url):
+        """Um imóvel: acha o formulário e envia. Roda em paralelo com os outros imóveis."""
+        if slug not in forms:
+            m = RE_FORM.search(abrir(url)[1])
+            if not m:
+                return None
+            forms[slug] = m.group(1).replace("&amp;", "&")
+            avisar(f"Imóvel na mira: {slug}", "Vou inscrever assim que o formulário abrir.", forms[slug])
         try:
-            for slug, url in imoveis().items():
-                if slug in feitos or slug in EXCLUIR or not ALVOS.search(slug):
-                    continue
-                if slug not in forms:
-                    m = RE_FORM.search(abrir(url)[1])
-                    if not m:
-                        continue
-                    forms[slug] = m.group(1).replace("&amp;", "&")
-                    avisar(f"Imóvel na mira: {slug}", "Vou inscrever assim que o formulário abrir.", forms[slug])
-                try:
-                    r = enviar(slug, forms[slug])
-                except Exception as e:
-                    # não desiste: formulário ainda fechado (403) costuma abrir depois; tenta de novo na próxima volta
-                    if slug not in avisados:
-                        avisados.add(slug)
-                        avisar(f"⚠️ Ainda não deu: {slug}", f"{e}. Sigo tentando a cada {passo}s; se abrir, preencha à mão (toque aqui).", forms[slug])
+            return enviar(slug, forms[slug])
+        except Exception as e:
+            # não desiste: formulário ainda fechado (403) costuma abrir depois; tenta de novo na próxima volta
+            if slug not in avisados:
+                avisados.add(slug)
+                avisar(f"⚠️ Ainda não deu: {slug}", f"{e}. Sigo tentando; se abrir, preencha à mão (toque aqui).", forms[slug])
+            return None
+
+    pool = ThreadPoolExecutor(8)
+    while time.time() < fim:
+        rapido = janela_abertura()
+        espera = 1 if rapido else passo
+        try:
+            novos = {s: u for s, u in imoveis().items() if s not in feitos and s not in EXCLUIR and ALVOS.search(s)}
+            # todos ao mesmo tempo: antes era um por vez e o 2º/3º imóvel perdia ~3s cada
+            for slug, r in zip(novos, pool.map(lambda kv: tratar(*kv), novos.items())):
+                if r is None:
                     continue
                 if isinstance(r, float):
                     espera = min(espera, max(r, 0.5))  # acorda no segundo em que abre
@@ -265,6 +281,10 @@ if __name__ == "__main__":
         assert e == {**exp, "CPF": "52998224725"}, e
         d = ler_bloco("Nome: Ana Souza\nCPF: 52998224725\nEmail: ana@x.com\nCelular: +55 (61) 99888-7777")
         assert (d["DDD"], d["TELEFONE"]) == ("61", "998887777"), d
+        seg = datetime(2026, 12, 14, tzinfo=timezone.utc)  # segunda
+        assert janela_abertura(seg.replace(hour=16)) and janela_abertura(seg.replace(hour=18, minute=59))  # 13h e 15h59 BRT
+        assert not janela_abertura(seg.replace(hour=15, minute=59)) and not janela_abertura(seg.replace(hour=19))  # 12h59 e 16h BRT
+        assert not janela_abertura(seg.replace(day=15, hour=18))  # terça
         print("ok")
     else:
         main()
