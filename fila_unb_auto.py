@@ -9,10 +9,10 @@ Variáveis (GitHub Secrets/Variables):
   NOME, SOBRENOME, CPF, EMAIL, DDD, TELEFONE   dados da interessada (secrets)
   NTFY_TOPICO                                  tópico do ntfy (secret)
   MODO        "simular" (padrão) só mostra o que faria; "enviar" envia de verdade
-  ALVOS       regex dos imóveis aceitos (padrão: Asa Norte, Noroeste, Sudoeste)
+  ALVOS       regex dos imóveis aceitos (padrão: todos)
   EXCLUIR     slugs separados por vírgula que nunca devem receber inscrição
   LOOP_MIN    minutos rodando (padrão 340, cabe no limite de 6h do Actions)
-  POLL_S      segundos entre verificações (padrão 15; 1s na janela de abertura: segunda, 13h–16h de Brasília)
+  POLL_S      segundos entre verificações (padrão 15; segunda 13h–16h: 3s, e 1s entre 14h55 e 15h15)
 """
 import http.cookiejar, json, os, re, sys, time, urllib.request, uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -23,7 +23,7 @@ FILA = "https://imoveisunb.unb.br/fila-virtual/"
 ESTADO = Path(__file__).with_name("enviados.json")
 ENV = os.environ.get
 MODO = ENV("MODO", "simular")
-ALVOS = re.compile(ENV("ALVOS") or r"^(sqn|sqnw|sqsw|ccsw)-")
+ALVOS = re.compile(ENV("ALVOS") or r".")  # todos os imóveis
 EXCLUIR = {s.strip() for s in (ENV("EXCLUIR") or "").split(",") if s.strip()}
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36"
 
@@ -191,10 +191,13 @@ def enviar(slug, url_form):
     return "enviado"
 
 
-def janela_abertura(agora=None):
-    """Segunda, 13h–16h de Brasília (UTC-3): a UnB publica em regra às 15h e a fila enche em segundos."""
+def ritmo(agora=None):
+    """Segundos entre verificações na segunda (UTC-3): a UnB publica em regra às 15h e a fila enche em segundos.
+    1s só no pico, 3s no resto da tarde: menos consultas = menos risco de o site bloquear o robô bem na hora."""
     t = (agora or datetime.now(timezone.utc)) - timedelta(hours=3)
-    return t.weekday() == 0 and 13 <= t.hour < 16
+    if t.weekday() != 0 or not 13 <= t.hour < 16:
+        return None
+    return 1 if (14, 55) <= (t.hour, t.minute) < (15, 15) else 3
 
 
 def imoveis():
@@ -237,8 +240,7 @@ def main():
 
     pool = ThreadPoolExecutor(8)
     while time.time() < fim:
-        rapido = janela_abertura()
-        espera = 1 if rapido else passo
+        espera = ritmo() or passo
         try:
             novos = {s: u for s, u in imoveis().items() if s not in feitos and s not in EXCLUIR and ALVOS.search(s)}
             # todos ao mesmo tempo: antes era um por vez e o 2º/3º imóvel perdia ~3s cada
@@ -265,7 +267,7 @@ if __name__ == "__main__":
         assert [a["answer1"] for a in respostas(qs)] == ["Ana", "12345678900", "a@b.c", "Silva", "999990000", "61"]
         pf = "https://forms.cloud.microsoft/formapi/api/T/users/U/light/runtimeForms('ABC')?$expand=questions($expand=choices)"
         assert re.sub(r"/light/runtimeForms\('([^']+)'\).*", r"/forms('\1')/responses", pf).endswith("/users/U/forms('ABC')/responses")
-        assert ALVOS.search("sqn-214-bl-f-ap-203") and not ALVOS.search("lake-side-bl-f-ap-205")
+        assert ALVOS.search("sqn-214-bl-f-ap-203") and ALVOS.search("lake-side-bl-f-ap-205")
         assert cpf_ok("52998224725") and not cpf_ok("52998224724") and not cpf_ok("11111111111")
         exp = {"NOME": "Ana", "SOBRENOME": "Souza", "CPF": "529.982.247-25", "EMAIL": "ana@x.com", "DDD": "61", "TELEFONE": "998887777"}
         a = ler_bloco("Nome: Ana Maria Souza\nCPF: 529.982.247-25\nE-mail: ana@x.com\nTelefone: (61) 99888-7777")
@@ -282,9 +284,11 @@ if __name__ == "__main__":
         d = ler_bloco("Nome: Ana Souza\nCPF: 52998224725\nEmail: ana@x.com\nCelular: +55 (61) 99888-7777")
         assert (d["DDD"], d["TELEFONE"]) == ("61", "998887777"), d
         seg = datetime(2026, 12, 14, tzinfo=timezone.utc)  # segunda
-        assert janela_abertura(seg.replace(hour=16)) and janela_abertura(seg.replace(hour=18, minute=59))  # 13h e 15h59 BRT
-        assert not janela_abertura(seg.replace(hour=15, minute=59)) and not janela_abertura(seg.replace(hour=19))  # 12h59 e 16h BRT
-        assert not janela_abertura(seg.replace(day=15, hour=18))  # terça
+        assert ritmo(seg.replace(hour=16)) == 3 and ritmo(seg.replace(hour=18, minute=59)) == 3  # 13h e 15h59 BRT
+        assert ritmo(seg.replace(hour=17, minute=55)) == 1 and ritmo(seg.replace(hour=18, minute=14)) == 1  # 14h55 e 15h14
+        assert ritmo(seg.replace(hour=18, minute=15)) == 3  # 15h15
+        assert ritmo(seg.replace(hour=15, minute=59)) is None and ritmo(seg.replace(hour=19)) is None  # 12h59 e 16h BRT
+        assert ritmo(seg.replace(day=15, hour=18)) is None  # terça
         print("ok")
     else:
         main()
